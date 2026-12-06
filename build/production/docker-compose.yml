@@ -1,8 +1,8 @@
 name: ${COMPOSE_PROJECT_NAME:-online-market}
 
 x-runtime-environment: &runtime-environment
-  DATABASE_URL: ${DATABASE_URL:?DATABASE_URL is required}
-  REDIS_URL: ${REDIS_URL:?REDIS_URL is required}
+  DATABASE_URL: postgres://online_market:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@postgres:5432/online_market?sslmode=disable
+  REDIS_URL: redis://redis:6379/0
   ACCESS_TOKEN_SECRET: ${ACCESS_TOKEN_SECRET:?ACCESS_TOKEN_SECRET is required}
   ORDER_TOKEN_SECRET: ${ORDER_TOKEN_SECRET:?ORDER_TOKEN_SECRET is required}
   GRPC_ADDRESS: :8080
@@ -32,10 +32,53 @@ x-service-hardening: &service-hardening
       max-file: "5"
 
 services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: online_market
+      POSTGRES_USER: online_market
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U online_market -d online_market"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "5"
+
+  redis:
+    image: redis:8.2-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    volumes:
+      - redis-data:/data
+    ports:
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "5"
+
   migrate:
     image: ${MIGRATIONS_IMAGE:?MIGRATIONS_IMAGE is required}
+    depends_on:
+      postgres:
+        condition: service_healthy
     environment:
-      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL is required}
+      DATABASE_URL: postgres://online_market:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@postgres:5432/online_market?sslmode=disable
     read_only: true
     security_opt:
       - no-new-privileges:true
@@ -49,41 +92,17 @@ services:
     depends_on:
       migrate:
         condition: service_completed_successfully
-    environment: *runtime-environment
-    ports:
-      - "${GRPC_BIND_ADDRESS:-127.0.0.1}:${GRPC_PORT:-8080}:8080"
-    tmpfs:
-      - /tmp:rw,noexec,nosuid,size=16m
-    stop_grace_period: 15s
-    networks:
-      - default
-      - gateway-api
-
-  gateway:
-    <<: *service-hardening
-    image: ${GATEWAY_IMAGE:?GATEWAY_IMAGE is required}
-    depends_on:
-      api:
+      redis:
         condition: service_healthy
-    environment:
-      GATEWAY_HTTP_ADDRESS: :8080
-      GATEWAY_GRPC_TARGET: api:8080
-      GATEWAY_GRPC_INSECURE: ${GATEWAY_GRPC_INSECURE:-true}
-      GATEWAY_GRPC_CA_CERT_FILE: ${GATEWAY_GRPC_CA_CERT_FILE:-}
-      GATEWAY_GRPC_SERVER_NAME: ${GATEWAY_GRPC_SERVER_NAME:-}
-      GATEWAY_ALLOWED_ORIGINS: ${GATEWAY_ALLOWED_ORIGINS:-}
-      GATEWAY_TRUSTED_PROXY_CIDRS: ${GATEWAY_TRUSTED_PROXY_CIDRS:-}
-      GATEWAY_REQUEST_TIMEOUT: ${GATEWAY_REQUEST_TIMEOUT:-6s}
-      GATEWAY_SHUTDOWN_TIMEOUT: ${GATEWAY_SHUTDOWN_TIMEOUT:-10s}
-      GATEWAY_HEALTH_TIMEOUT: ${GATEWAY_HEALTH_TIMEOUT:-2s}
-      GATEWAY_MAX_REQUEST_BODY_BYTES: ${GATEWAY_MAX_REQUEST_BODY_BYTES:-1048576}
-    ports:
-      - "${GATEWAY_BIND_ADDRESS:-127.0.0.1}:${GATEWAY_PORT:-8082}:8080"
+    environment: *runtime-environment
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=16m
     stop_grace_period: 15s
     networks:
-      - gateway-api
+      default: {}
+      gateway-api:
+        aliases:
+          - api
 
   admin-create:
     profiles: ["tools"]
@@ -93,7 +112,7 @@ services:
       migrate:
         condition: service_completed_successfully
     environment:
-      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL is required}
+      DATABASE_URL: postgres://online_market:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@postgres:5432/online_market?sslmode=disable
       ADMIN_LOGIN: ${ADMIN_LOGIN:-}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
       ADMIN_DISPLAY_NAME: ${ADMIN_DISPLAY_NAME:-}
@@ -105,8 +124,13 @@ services:
       - ALL
     restart: "no"
 
+volumes:
+  postgres-data:
+  redis-data:
+
 networks:
   gateway-api:
+    name: online-market-gateway
     internal: true
     ipam:
       config:
