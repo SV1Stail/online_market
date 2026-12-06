@@ -14,8 +14,11 @@ PROTOC_GEN_GRPC_GATEWAY_VERSION ?= latest
 LOCAL_ENV ?= build/.env
 LOCAL_COMPOSE := docker compose --env-file $(LOCAL_ENV) -f build/docker-compose.yml
 PRODUCTION_VERSION ?=
+PRODUCTION_ENV ?= build/production/.env
+PRODUCTION_IMAGES ?= build/production/.images.env
+PRODUCTION_COMPOSE := docker compose --env-file $(PRODUCTION_ENV) --env-file $(PRODUCTION_IMAGES) -f build/production/docker-compose.yml
 
-.PHONY: proto-generate-docker proto-docker-build proto-tools-check docker-tools-check local-env-check backend-local-up backend-local-down backend-local-logs backend-local-ps backend-production-build backend-run backend-test backend-test-e2e backend-build
+.PHONY: proto-generate-docker proto-docker-build proto-tools-check docker-tools-check local-env-check backend-local-up backend-local-down backend-local-logs backend-local-ps backend-production-build backend-production-admin backend-run backend-test backend-test-e2e backend-build
 
 # Generates protobuf, gRPC, HTTP gateway and OpenAPI artifacts.
 proto-generate: proto-tools-check
@@ -106,6 +109,14 @@ backend-local-ps: docker-tools-check local-env-check
 backend-production-build: docker-tools-check
 	@test -n "$(PRODUCTION_VERSION)" || { echo "PRODUCTION_VERSION is required"; exit 1; }
 	./build/production/build.sh "$(PRODUCTION_VERSION)"
+
+backend-production-admin: docker-tools-check
+	@test -n "$(ADMIN_LOGIN)" || { echo "ADMIN_LOGIN is required" >&2; exit 1; }
+	@test -n "$(ADMIN_PASSWORD)" || { echo "ADMIN_PASSWORD is required" >&2; exit 1; }
+	@test -n "$(ADMIN_DISPLAY_NAME)" || { echo "ADMIN_DISPLAY_NAME is required" >&2; exit 1; }
+	@test -f "$(PRODUCTION_ENV)" || { echo "$(PRODUCTION_ENV) is missing" >&2; exit 1; }
+	@test -f "$(PRODUCTION_IMAGES)" || { echo "$(PRODUCTION_IMAGES) is missing; run backend-production-build" >&2; exit 1; }
+	$(PRODUCTION_COMPOSE) --profile tools run --rm admin-create
 
 backend-run:
 	$(MAKE) -C backend run
