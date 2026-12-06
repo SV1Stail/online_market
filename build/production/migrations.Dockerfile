@@ -13,7 +13,8 @@ LABEL org.opencontainers.image.title="online-market-migrations" \
       org.opencontainers.image.revision="${REVISION}" \
       org.opencontainers.image.created="${BUILD_DATE}"
 
-COPY --chmod=0444 backend/migration/ /migrations/
+COPY backend/migration/ /migrations/
+RUN chmod 0555 /migrations && chmod 0444 /migrations/*
 COPY --chmod=0555 build/production/run-migrations.sh /usr/local/bin/run-migrations
 
 ENTRYPOINT ["/usr/local/bin/run-migrations"]
